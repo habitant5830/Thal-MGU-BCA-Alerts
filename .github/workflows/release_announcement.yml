@@ -1,0 +1,71 @@
+name: Telegram Release Announcement
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Announce release to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_DESTINATIONS: ${{ secrets.TELEGRAM_DESTINATIONS }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
+          RELEASE_NOTES: ${{ github.event.release.body }}
+        run: |
+          python - <<'PY'
+          import os
+          import requests
+          from html import escape
+
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          destinations = [
+              item.strip()
+              for item in os.environ["TELEGRAM_DESTINATIONS"].split(",")
+              if item.strip()
+          ]
+
+          name = escape(os.environ.get("RELEASE_NAME") or os.environ["RELEASE_TAG"])
+          tag = escape(os.environ["RELEASE_TAG"])
+          url = escape(os.environ["RELEASE_URL"], quote=True)
+          notes = escape(os.environ.get("RELEASE_NOTES") or "See the release page for details.")
+
+          message = (
+              "📢 <b>Thal MGU BCA Alerts — Project Update</b>\n\n"
+              f"<b>{name}</b>\n"
+              f"<i>Version: {tag}</i>\n\n"
+              f"{notes}\n\n"
+              f'📄 <a href="{url}">View Release</a>'
+          )
+
+          api = f"https://api.telegram.org/bot{token}/sendMessage"
+
+          for destination in destinations:
+              response = requests.post(
+                  api,
+                  data={
+                      "chat_id": destination,
+                      "text": message,
+                      "parse_mode": "HTML",
+                      "disable_web_page_preview": True,
+                  },
+                  timeout=30,
+              )
+              response.raise_for_status()
+
+              result = response.json()
+              if not result.get("ok"):
+                  raise RuntimeError(f"Telegram delivery failed for {destination}")
+
+              print(f"Announcement sent to {destination}")
+
+          print("Release announcement completed.")
+          PY
