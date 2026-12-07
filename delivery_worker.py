@@ -8,9 +8,11 @@ from database import (
     mark_delivery_failed,
     initialize_database,
     get_pending_notifications,
+    expire_stale_notifications,
 )
 
 def prepare_all_deliveries():
+    expire_stale_notifications()
     notifications = get_pending_notifications()
 
     for notification in notifications:
@@ -24,10 +26,10 @@ def prepare_all_deliveries():
         f"across {len(DESTINATIONS)} destinations."
     )
 
-
 def format_notification(notification):
     reference = escape(notification["reference"] or "Not specified")
-    date = escape(notification["date"] or "Not specified")
+    date_text = notification["date"] or "Not specified"
+    date = escape(" ".join(date_text.split()).replace(" - ", " "))
     title = escape(notification["title"])
     url = escape(notification["url"], quote=True)
 
@@ -54,17 +56,16 @@ def format_notification(notification):
     )
 
     return (
-        "🎓 <b>MGU BCA Academic Notification</b>\n\n"
-        f"📌 <b>Type:</b> {exam_type}\n"
-        f"📚 <b>Course:</b> {course_duration}\n\n"
-        f"<b>Reference:</b> {reference}\n"
-        f"<b>Date:</b> {date}\n\n"
+        "🎓 <b>MGU BCA Notification</b>\n\n"
         f"<b>{title}</b>\n\n"
-        f'📄 <a href="{url}">View Official Notification (PDF)</a>'
+        f"📚 {exam_type} · {course_duration}\n"
+        f"📅 {date} · Ref: {reference}\n\n"
+        f'📄 <a href="{url}">View Official PDF</a>'
     )
 
 
 def process_pending_deliveries(limit=None):
+    expire_stale_notifications()
     deliveries = get_pending_deliveries()
 
     if limit is not None:

@@ -1,6 +1,9 @@
+import re
+import hashlib
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 import sqlite3
 from pathlib import Path
-
+from datetime import datetime, timedelta, timezone
 
 DATABASE_PATH = Path(__file__).parent / "bca_bot.db"
 
@@ -9,6 +12,31 @@ def get_connection():
     connection.row_factory = sqlite3.Row
     return connection
 
+def canonicalize_url(url):
+    parts = urlsplit(url.strip())
+
+    tracking_parameters = {
+        "fbclid",
+        "gclid",
+    }
+
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query)
+        if (
+            key.lower() not in tracking_parameters
+            and not key.lower().startswith("utm_")
+            and not re.fullmatch(r"x\d+", key.lower())
+        )
+    ]
+
+    return urlunsplit((
+        parts.scheme.lower(),
+        parts.netloc.lower(),
+        parts.path,
+        urlencode(sorted(query)),
+        ""
+    ))
 
 def initialize_database():
     with get_connection() as connection:
@@ -62,11 +90,149 @@ def initialize_database():
                 ADD COLUMN course_duration TEXT NOT NULL DEFAULT 'unknown'
             """)
 
+        if "canonical_url" not in columns:
+            connection.execute("""
+                ALTER TABLE notifications
+                ADD COLUMN canonical_url TEXT
+            """)
 
-def save_notification(notification, result, delivery_status="pending"):
-    from datetime import datetime, timezone
+        if "pdf_sha256" not in columns:
+            connection.execute("""
+                ALTER TABLE notifications
+                ADD COLUMN pdf_sha256 TEXT
+            """)
+
+        if "content_hash" not in columns:
+            connection.execute("""
+                ALTER TABLE notifications
+                ADD COLUMN content_hash TEXT
+            """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS
+            idx_notifications_canonical_url
+            ON notifications(canonical_url)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS
+            idx_notifications_pdf_sha256
+            ON notifications(pdf_sha256)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS
+            idx_notifications_content_hash
+            ON notifications(content_hash)
+        """)
+
+        existing_urls = connection.execute("""
+            SELECT id, url
+            FROM notifications
+        """).fetchall()
+
+        for row in existing_urls:
+            connection.execute("""
+                UPDATE notifications
+                SET canonical_url = ?
+                WHERE id = ?
+            """, (
+                canonicalize_url(row["url"]),
+                row["id"]
+            ))
+
+def expire_stale_notifications(max_age_hours=72):
+    formats = (
+        "%d - %B - %Y",
+        "%d %B %Y",
+        "%d-%m-%Y",
+        "%d/%m/%Y",
+    )
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+    now = datetime.now(ist)
+    cutoff = now - timedelta(hours=max_age_hours)
 
     with get_connection() as connection:
+        pending = connection.execute("""
+            SELECT id, date
+            FROM notifications
+            WHERE delivery_status = 'pending'
+        """).fetchall()
+
+        expired_ids = []
+
+        for notification in pending:
+            published_date = None
+
+            for date_format in formats:
+                try:
+                    published_date = datetime.strptime(
+                        (notification["date"] or "").strip(),
+                        date_format
+                    ).replace(tzinfo=ist)
+                    break
+                except ValueError:
+                    continue
+
+            if published_date is None or published_date < cutoff:
+                expired_ids.append(notification["id"])
+
+        for notification_id in expired_ids:
+            connection.execute("""
+                UPDATE notification_deliveries
+                SET status = 'expired'
+                WHERE notification_id = ?
+                AND status = 'pending'
+            """, (notification_id,))
+
+            connection.execute("""
+                UPDATE notifications
+                SET delivery_status = 'expired'
+                WHERE id = ?
+                AND delivery_status = 'pending'
+            """, (notification_id,))
+
+    print(f"Expired {len(expired_ids)} stale notifications.")
+
+def normalize_content_hash(pdf_text):
+    normalized = " ".join(
+        pdf_text.split()
+    ).casefold()
+
+    if len(normalized) < 100:
+        return None
+
+    return hashlib.sha256(
+        normalized.encode("utf-8")
+    ).hexdigest()
+
+def save_notification(
+    notification,
+    result,
+    delivery_status="pending",
+    pdf_sha256=None,
+    content_hash=None
+):
+    with get_connection() as connection:
+        canonical_url = canonicalize_url(notification["url"])
+
+        duplicate = connection.execute("""
+            SELECT id
+            FROM notifications
+            WHERE canonical_url = ?
+               OR (? IS NOT NULL AND pdf_sha256 = ?)
+               OR (? IS NOT NULL AND content_hash = ?)
+            LIMIT 1
+        """, (
+            canonical_url,
+            pdf_sha256, pdf_sha256,
+            content_hash, content_hash
+        )).fetchone()
+
+        if duplicate:
+            return False
+
         cursor = connection.execute("""
             INSERT OR IGNORE INTO notifications (
                 reference,
@@ -77,9 +243,12 @@ def save_notification(notification, result, delivery_status="pending"):
                 discovered_at,
                 delivery_status,
                 exam_type,
-                course_duration
+                course_duration,
+                canonical_url,
+                pdf_sha256,
+                content_hash
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             notification.get("reference"),
             notification.get("date"),
@@ -89,19 +258,24 @@ def save_notification(notification, result, delivery_status="pending"):
             datetime.now(timezone.utc).isoformat(),
             delivery_status,
             result["exam_type"],
-            result["course_duration"]
+            result["course_duration"],
+            canonical_url,
+            pdf_sha256,
+            content_hash
         ))
 
         return cursor.rowcount == 1
 
 def notification_exists(url):
+    canonical_url = canonicalize_url(url)
+
     with get_connection() as connection:
         result = connection.execute("""
             SELECT 1
             FROM notifications
-            WHERE url = ?
+            WHERE canonical_url = ?
             LIMIT 1
-        """, (url,)).fetchone()
+        """, (canonical_url,)).fetchone()
 
         return result is not None
 
@@ -111,6 +285,7 @@ def get_pending_notifications():
             SELECT *
             FROM notifications
             WHERE delivery_status = 'pending'
+            AND classification = 'direct_bca'
             ORDER BY discovered_at ASC
         """).fetchall()
 
@@ -143,6 +318,7 @@ def get_pending_deliveries():
             JOIN notifications AS n
                 ON n.id = d.notification_id
             WHERE d.status = 'pending'
+            AND n.classification = 'direct_bca'
             ORDER BY n.discovered_at ASC, d.id ASC
         """).fetchall()
 

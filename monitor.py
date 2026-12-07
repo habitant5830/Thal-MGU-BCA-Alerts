@@ -1,10 +1,11 @@
 from collector import collect_all_archives
-from pdf_reader import extract_pdf_text
+from pdf_reader import extract_pdf_data
 from classifier import classify_notification
 from database import (
     initialize_database,
     save_notification,
-    notification_exists
+    notification_exists,
+    normalize_content_hash,
 )
 
 def run_monitor():
@@ -24,14 +25,18 @@ def run_monitor():
             continue
 
         try:
-            pdf_text = extract_pdf_text(notification["url"])
+            pdf_data = extract_pdf_data(notification["url"])
+            pdf_text = pdf_data["text"]
+
+            pdf_sha256 = pdf_data["pdf_sha256"]
+            content_hash = normalize_content_hash(pdf_text)
             result = classify_notification(notification, pdf_text)
 
             print(f"Classification: {result['classification']}")
             print(f"Exam type: {result['exam_type']}")
             print(f"Course duration: {result['course_duration']}")
 
-            if result["classification"] in ("direct_bca", "general_exam"):
+            if result["classification"] == "direct_bca":
                 delivery_status = "pending"
             elif result["classification"] == "review":
                 delivery_status = "review"
@@ -41,7 +46,9 @@ def run_monitor():
             is_new = save_notification(
                 notification,
                 result,
-                delivery_status
+                delivery_status,
+                pdf_sha256=pdf_sha256,
+                content_hash=content_hash
             )
 
             if is_new:

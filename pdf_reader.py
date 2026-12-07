@@ -1,4 +1,5 @@
 
+import hashlib
 import requests
 import pymupdf
 import time
@@ -12,7 +13,7 @@ MAX_RETRIES = 3
 RETRY_DELAY = 3
 
 
-def extract_pdf_text(pdf_url):
+def extract_pdf_data(pdf_url):
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             response = requests.get(
@@ -26,6 +27,7 @@ def extract_pdf_text(pdf_url):
             if not response.content.startswith(b"%PDF"):
                 raise ValueError(f"Invalid PDF response: {pdf_url}")
 
+            pdf_bytes = response.content
             break
 
         except (requests.RequestException, ValueError):
@@ -38,16 +40,29 @@ def extract_pdf_text(pdf_url):
             )
             time.sleep(RETRY_DELAY)
 
+    pdf_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+
     document = pymupdf.open(
-        stream=response.content,
+        stream=pdf_bytes,
         filetype="pdf"
     )
 
-    pages = []
+    try:
+        pages = [
+            page.get_text()
+            for page in document
+        ]
 
-    for page in document:
-        pages.append(page.get_text())
+        pdf_text = "\n".join(pages)
 
-    document.close()
+    finally:
+        document.close()
 
-    return "\n".join(pages)
+    return {
+        "text": pdf_text,
+        "pdf_sha256": pdf_sha256,
+    }
+
+
+def extract_pdf_text(pdf_url):
+    return extract_pdf_data(pdf_url)["text"]

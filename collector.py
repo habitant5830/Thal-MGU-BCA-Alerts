@@ -1,4 +1,5 @@
-
+import os
+from datetime import datetime, timedelta, timezone
 import time
 import requests
 from bs4 import BeautifulSoup
@@ -21,6 +22,45 @@ HEADERS = {
 MAX_RETRIES = 3
 RETRY_DELAY = 3
 
+MAX_NOTIFICATION_AGE_HOURS = int(
+    os.getenv("NOTIFICATION_MAX_AGE_HOURS", "72")
+)
+
+
+def is_recent_notification(date_text):
+    if not date_text:
+        return False
+
+    formats = (
+        "%d - %B - %Y",
+        "%d %B %Y",
+        "%d-%m-%Y",
+        "%d/%m/%Y",
+    )
+
+    published_date = None
+
+    for date_format in formats:
+        try:
+            published_date = datetime.strptime(
+                date_text.strip(),
+                date_format
+            ).replace(
+                tzinfo=timezone(timedelta(hours=5, minutes=30))
+            )
+            break
+        except ValueError:
+            continue
+
+    if published_date is None:
+        print(f"Skipped: Unrecognized publication date: {date_text}")
+        return False
+
+    age = datetime.now(timezone.utc) - published_date
+
+    return timedelta(0) <= age <= timedelta(
+        hours=MAX_NOTIFICATION_AGE_HOURS
+    )
 
 def fetch_page(url):
     for attempt in range(1, MAX_RETRIES + 1):
@@ -135,11 +175,32 @@ def collect_archive(archive_type="general", max_pages=None):
             archive_type
         )
 
-        new_notifications = [
-            notification
-            for notification in notifications
-            if not notification_exists(notification["url"])
-        ]
+        new_notifications = []
+
+        stale_count = 0
+        duplicate_count = 0
+
+        for notification in notifications:
+            print(
+                f"  Date check: {notification['date']} | "
+                f"Title: {notification['title'][:70]}"
+            )
+            if not is_recent_notification(notification["date"]):
+                stale_count += 1
+                continue
+
+            if notification_exists(notification["url"]):
+                duplicate_count += 1
+                continue
+
+            new_notifications.append(notification)
+
+        print(
+            f"  Found: {len(notifications)} | "
+            f"Stale: {stale_count} | "
+            f"Already processed: {duplicate_count} | "
+            f"New: {len(new_notifications)}"
+        )
 
         all_notifications.extend(new_notifications)
 
@@ -172,4 +233,7 @@ if __name__ == "__main__":
     print(f"\nCollected {len(notifications)} new notifications.")
 
     for notice in notifications:
-        print(f"[{notice['archive_type']}] {notice['title']}")
+        print(
+            f"[{notice['archive_type']}] "
+            f"{notice['date']} | {notice['title']}"
+        )

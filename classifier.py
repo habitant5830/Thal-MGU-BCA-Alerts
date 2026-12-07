@@ -112,12 +112,12 @@ def classify_notification(notification, pdf_text=""):
     if BCA_PATTERN.search(combined_text):
         classification = "direct_bca"
 
-    elif GENERAL_EXAM_PATTERN.search(combined_text):
-        classification = "general_exam"
-
-    elif any(
-        keyword in lowered_text
-        for keyword in REVIEW_KEYWORDS
+    elif (
+        GENERAL_EXAM_PATTERN.search(combined_text)
+        or any(
+            keyword in lowered_text
+            for keyword in REVIEW_KEYWORDS
+        )
     ):
         classification = "review"
 
