@@ -76,6 +76,7 @@ jobs:
       - name: Run notification bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_DESTINATIONS: ${{ secrets.TELEGRAM_DESTINATIONS }}
         run: python run_bot.py
 
       - name: Save updated database
