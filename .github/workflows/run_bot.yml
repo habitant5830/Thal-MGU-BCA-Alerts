@@ -29,6 +29,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Restore database
+        id: restore_database
         env:
           STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
         run: |
@@ -44,6 +45,7 @@ jobs:
           fi
 
       - name: Verify restored database
+        id: verify_database
         run: |
           ls -lh bca_bot.db
 
@@ -80,26 +82,28 @@ jobs:
         run: python run_bot.py
 
       - name: Save updated database
+        if: always() && steps.verify_database.outcome == 'success'
         env:
           STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
         run: |
-          cd ../BCA-Bot-State
+          STATE_DIR="$GITHUB_WORKSPACE/../BCA-Bot-State"
+          DATABASE="$GITHUB_WORKSPACE/bca_bot.db"
 
-          if [ ! -s ../Thal-MGU-BCA-Alerts/bca_bot.db ]; then
+          if [ ! -s "$DATABASE" ]; then
             echo "ERROR: Database is missing or empty."
             exit 1
           fi
 
-          cp ../Thal-MGU-BCA-Alerts/bca_bot.db ./bca_bot.db
+          cp "$DATABASE" "$STATE_DIR/bca_bot.db"
 
-          git config user.name "MGU BCA Bot"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C "$STATE_DIR" config user.name "MGU BCA Bot"
+          git -C "$STATE_DIR" config user.email "github-actions[bot]@users.noreply.github.com"
 
-          git add bca_bot.db
+          git -C "$STATE_DIR" add bca_bot.db
 
-          if git diff --cached --quiet; then
+          if git -C "$STATE_DIR" diff --cached --quiet; then
             echo "Database unchanged."
           else
-            git commit -m "Update bot database"
-            git push origin main
+            git -C "$STATE_DIR" commit -m "Update bot database"
+            git -C "$STATE_DIR" push origin main
           fi

@@ -43,7 +43,27 @@ def initialize_database():
             )
         """)
 
-def save_notification(notification, classification, delivery_status="pending"):
+        columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(notifications)"
+            ).fetchall()
+        }
+
+        if "exam_type" not in columns:
+            connection.execute("""
+                ALTER TABLE notifications
+                ADD COLUMN exam_type TEXT NOT NULL DEFAULT 'unknown'
+            """)
+
+        if "course_duration" not in columns:
+            connection.execute("""
+                ALTER TABLE notifications
+                ADD COLUMN course_duration TEXT NOT NULL DEFAULT 'unknown'
+            """)
+
+
+def save_notification(notification, result, delivery_status="pending"):
     from datetime import datetime, timezone
 
     with get_connection() as connection:
@@ -55,17 +75,21 @@ def save_notification(notification, classification, delivery_status="pending"):
                 url,
                 classification,
                 discovered_at,
-                delivery_status
+                delivery_status,
+                exam_type,
+                course_duration
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             notification.get("reference"),
             notification.get("date"),
             notification["title"],
             notification["url"],
-            classification,
+            result["classification"],
             datetime.now(timezone.utc).isoformat(),
-            delivery_status
+            delivery_status,
+            result["exam_type"],
+            result["course_duration"]
         ))
 
         return cursor.rowcount == 1
@@ -112,7 +136,9 @@ def get_pending_deliveries():
                 n.reference,
                 n.date,
                 n.title,
-                n.url
+                n.url,
+                n.exam_type,
+                n.course_duration
             FROM notification_deliveries AS d
             JOIN notifications AS n
                 ON n.id = d.notification_id

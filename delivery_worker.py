@@ -24,19 +24,45 @@ def prepare_all_deliveries():
         f"across {len(DESTINATIONS)} destinations."
     )
 
+
 def format_notification(notification):
     reference = escape(notification["reference"] or "Not specified")
     date = escape(notification["date"] or "Not specified")
     title = escape(notification["title"])
     url = escape(notification["url"], quote=True)
 
+    exam_labels = {
+        "theory": "Theory",
+        "practical": "Practical",
+        "general": "General",
+        "unknown": "Unspecified",
+    }
+
+    course_labels = {
+        "3_year": "3-Year",
+        "4_year": "4-Year",
+        "common": "Common",
+        "unknown": "Unspecified",
+    }
+
+    exam_type = exam_labels.get(
+        notification["exam_type"], "Unspecified"
+    )
+
+    course_duration = course_labels.get(
+        notification["course_duration"], "Unspecified"
+    )
+
     return (
-        "📢 <b>MGU BCA Academic Notification</b>\n\n"
+        "🎓 <b>MGU BCA Academic Notification</b>\n\n"
+        f"📌 <b>Type:</b> {exam_type}\n"
+        f"📚 <b>Course:</b> {course_duration}\n\n"
         f"<b>Reference:</b> {reference}\n"
         f"<b>Date:</b> {date}\n\n"
         f"<b>{title}</b>\n\n"
         f'📄 <a href="{url}">View Official Notification (PDF)</a>'
     )
+
 
 def process_pending_deliveries(limit=None):
     deliveries = get_pending_deliveries()

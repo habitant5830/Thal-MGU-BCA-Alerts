@@ -1,5 +1,4 @@
-
-from collector import collect_archive
+from collector import collect_all_archives
 from pdf_reader import extract_pdf_text
 from classifier import classify_notification
 from database import (
@@ -11,7 +10,7 @@ from database import (
 def run_monitor():
     initialize_database()
 
-    notifications = collect_archive(max_pages=3)
+    notifications = collect_all_archives(max_pages=3)
 
     print(f"\nCollected {len(notifications)} notifications.")
 
@@ -26,20 +25,22 @@ def run_monitor():
 
         try:
             pdf_text = extract_pdf_text(notification["url"])
-            classification = classify_notification(notification, pdf_text)
+            result = classify_notification(notification, pdf_text)
 
-            print(f"Classification: {classification}")
-            
-            if classification in ("direct_bca", "general_exam"):
+            print(f"Classification: {result['classification']}")
+            print(f"Exam type: {result['exam_type']}")
+            print(f"Course duration: {result['course_duration']}")
+
+            if result["classification"] in ("direct_bca", "general_exam"):
                 delivery_status = "pending"
-            elif classification == "review":
+            elif result["classification"] == "review":
                 delivery_status = "review"
             else:
                 delivery_status = "ignored"
 
             is_new = save_notification(
                 notification,
-                classification,
+                result,
                 delivery_status
             )
 
