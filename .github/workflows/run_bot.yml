@@ -85,6 +85,11 @@ jobs:
         run: |
           cd ../BCA-Bot-State
 
+          if [ ! -s ../BCA-Automated-TG-Bot/bca_bot.db ]; then
+            echo "ERROR: Database is missing or empty."
+            exit 1
+          fi
+
           cp ../BCA-Automated-TG-Bot/bca_bot.db ./bca_bot.db
 
           git config user.name "MGU BCA Bot"
