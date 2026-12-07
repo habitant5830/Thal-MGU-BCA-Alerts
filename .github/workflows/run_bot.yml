@@ -43,6 +43,36 @@ jobs:
             exit 1
           fi
 
+      - name: Verify restored database
+        run: |
+          ls -lh bca_bot.db
+
+          python - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          path = Path("bca_bot.db")
+          print("Database exists:", path.exists())
+          print("Database size:", path.stat().st_size, "bytes")
+
+          connection = sqlite3.connect(path)
+
+          tables = connection.execute("""
+              SELECT name FROM sqlite_master
+              WHERE type = 'table'
+          """).fetchall()
+
+          print("\nDatabase tables:")
+
+          for (table,) in tables:
+              count = connection.execute(
+                  f'SELECT COUNT(*) FROM "{table}"'
+              ).fetchone()[0]
+              print(f"{table}: {count} rows")
+
+          connection.close()
+          PY
+
       - name: Run notification bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
