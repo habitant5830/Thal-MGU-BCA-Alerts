@@ -21,8 +21,8 @@ You can run the bot locally using Python.
 **1. Clone the repository**
 
 ```bash
-git clone https://github.com/habitant5830/BCA-Automated-TG-Bot.git
-cd BCA-Automated-TG-Bot
+git clone https://github.com/habitant5830/Thal-MGU-BCA-Alerts.git
+cd Thal-MGU-BCA-Alerts
 ```
 
 **2. Install dependencies**
