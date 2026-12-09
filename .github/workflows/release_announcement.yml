@@ -3,6 +3,12 @@ name: Telegram Release Announcement
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to announce
+        required: true
+        default: v2.0.0
 
 permissions:
   contents: read
@@ -12,20 +18,27 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Install dependencies
+        run: python -m pip install requests markdown beautifulsoup4
+
       - name: Announce release to Telegram
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_DESTINATIONS: ${{ secrets.TELEGRAM_DESTINATIONS }}
           RELEASE_NAME: ${{ github.event.release.name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
           RELEASE_URL: ${{ github.event.release.html_url }}
           RELEASE_NOTES: ${{ github.event.release.body }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python -m pip install requests
           python - <<'PY'
           import os
+          import re
+          import html
           import requests
-          from html import escape
+          import markdown
+          from bs4 import BeautifulSoup, NavigableString, Tag
 
           token = os.environ["TELEGRAM_BOT_TOKEN"]
           destinations = [
@@ -34,39 +47,181 @@ jobs:
               if item.strip()
           ]
 
-          name = escape(os.environ.get("RELEASE_NAME") or os.environ["RELEASE_TAG"])
-          tag = escape(os.environ["RELEASE_TAG"])
-          url = escape(os.environ["RELEASE_URL"], quote=True)
-          notes = escape(os.environ.get("RELEASE_NOTES") or "See the release page for details.")
+          tag = os.environ["RELEASE_TAG"]
+          name = os.environ.get("RELEASE_NAME") or tag
+          url = os.environ.get("RELEASE_URL")
 
-          message = (
-              "📢 <b>Thal MGU BCA Alerts — Project Update</b>\n\n"
-              f"<b>{name}</b>\n"
-              f"<i>Version: {tag}</i>\n\n"
-              f"{notes}\n\n"
-              f'📄 <a href="{url}">View Release</a>'
+          # Fetch release details when manually triggered.
+          if not url or not os.environ.get("RELEASE_NOTES"):
+              headers = {
+                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                  "Accept": "application/vnd.github+json"
+              }
+              response = requests.get(
+                  f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/releases/tags/{tag}",
+                  headers=headers,
+                  timeout=30
+              )
+              response.raise_for_status()
+              release = response.json()
+              name = release.get("name") or name
+              url = release["html_url"]
+              notes = release.get("body") or "See the release page for details."
+          else:
+              notes = os.environ["RELEASE_NOTES"]
+
+          def inline(node):
+              if isinstance(node, NavigableString):
+                  return html.escape(str(node))
+
+              if not isinstance(node, Tag):
+                  return ""
+
+              content = "".join(inline(child) for child in node.children)
+              tag_name = node.name
+
+              if tag_name in ("strong", "b"):
+                  return f"<b>{content}</b>"
+              if tag_name in ("em", "i"):
+                  return f"<i>{content}</i>"
+              if tag_name == "code":
+                  return f"<code>{content}</code>"
+              if tag_name == "a":
+                  href = html.escape(node.get("href", ""), quote=True)
+                  return f'<a href="{href}">{content}</a>'
+              if tag_name == "br":
+                  return "\n"
+
+              return content
+
+          def markdown_blocks(source):
+              converted = markdown.markdown(
+                  source,
+                  extensions=["tables", "sane_lists"]
+              )
+              soup = BeautifulSoup(converted, "html.parser")
+              blocks = []
+
+              for node in soup.children:
+                  if isinstance(node, NavigableString):
+                      continue
+                  if not isinstance(node, Tag):
+                      continue
+
+                  if node.name in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                      blocks.append(f"<b>{inline(node)}</b>\n\n")
+
+                  elif node.name == "p":
+                      blocks.append(inline(node) + "\n\n")
+
+                  elif node.name in ("ul", "ol"):
+                      for index, item in enumerate(node.find_all("li", recursive=False), 1):
+                          prefix = "• " if node.name == "ul" else f"{index}. "
+                          blocks.append(prefix + inline(item) + "\n")
+
+                  elif node.name == "table":
+                      for row in node.find_all("tr"):
+                          cells = row.find_all(["th", "td"], recursive=False)
+                          values = [inline(cell) for cell in cells]
+                          line = " | ".join(values)
+                          if row.find("th"):
+                              line = f"<b>{line}</b>"
+                          blocks.append("• " + line + "\n")
+
+                  elif node.name == "hr":
+                      blocks.append("────────────\n\n")
+
+                  elif node.name == "pre":
+                      blocks.append(
+                          "<pre>" + html.escape(node.get_text()) + "</pre>\n\n"
+                      )
+
+                  else:
+                      blocks.append(inline(node) + "\n\n")
+
+              return blocks
+
+          LIMIT = 3800
+
+          def safe_blocks(blocks):
+              result = []
+
+              for block in blocks:
+                  if len(block) <= LIMIT:
+                      result.append(block)
+                      continue
+
+                  # Fallback for an unusually long individual section.
+                  plain = BeautifulSoup(block, "html.parser").get_text(" ", strip=True)
+                  words = plain.split()
+                  current = ""
+
+                  for word in words:
+                      candidate = f"{current} {word}".strip()
+                      if len(candidate) > LIMIT and current:
+                          result.append(html.escape(current))
+                          current = word
+                      else:
+                          current = candidate
+
+                  if current:
+                      result.append(html.escape(current))
+
+              return result
+
+          header = (
+              "<b>📢 Thal MGU BCA Alerts — Project Update</b>\n\n"
+              f"<b>{html.escape(name)}</b>\n"
+              f"<i>Version: {html.escape(tag)}</i>\n\n"
           )
+
+          footer = (
+              f'\n<a href="{html.escape(url, quote=True)}">📄 View Release</a>'
+          )
+
+          blocks = [header] + safe_blocks(markdown_blocks(notes)) + [footer]
+
+          messages = []
+          current = ""
+
+          for block in blocks:
+              if current and len(current) + len(block) > LIMIT:
+                  messages.append(current)
+                  current = ""
+
+              current += block
+
+          if current:
+              messages.append(current)
+
+          print(f"Prepared {len(messages)} Telegram message(s).")
 
           api = f"https://api.telegram.org/bot{token}/sendMessage"
 
           for destination in destinations:
-              response = requests.post(
-                  api,
-                  data={
-                      "chat_id": destination,
-                      "text": message,
-                      "parse_mode": "HTML",
-                      "disable_web_page_preview": True,
-                  },
-                  timeout=30,
-              )
-              response.raise_for_status()
+              for index, message in enumerate(messages, 1):
+                  response = requests.post(
+                      api,
+                      json={
+                          "chat_id": destination,
+                          "text": message,
+                          "parse_mode": "HTML",
+                          "disable_web_page_preview": True
+                      },
+                      timeout=30
+                  )
+                  response.raise_for_status()
 
-              result = response.json()
-              if not result.get("ok"):
-                  raise RuntimeError(f"Telegram delivery failed for {destination}")
+                  result = response.json()
+                  if not result.get("ok"):
+                      raise RuntimeError(
+                          f"Telegram delivery failed: {result.get('description')}"
+                      )
 
-              print(f"Announcement sent to {destination}")
+                  print(
+                      f"Sent message {index}/{len(messages)} "
+                      f"to destination {destination}"
+                  )
 
-          print("Release announcement completed.")
+          print("Release announcement completed successfully.")
           PY
