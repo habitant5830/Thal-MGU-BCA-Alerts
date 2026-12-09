@@ -81,6 +81,11 @@ jobs:
           TELEGRAM_DESTINATIONS: ${{ secrets.TELEGRAM_DESTINATIONS }}
         run: python run_bot.py
 
+      - name: Sync notifications to Cloudflare D1
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python sync_cloudflare.py
+
       - name: Save updated database
         if: always() && steps.verify_database.outcome == 'success'
         env:
