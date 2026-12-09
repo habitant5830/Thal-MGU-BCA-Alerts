@@ -3,3 +3,9 @@
 __pycache__/
 *.pyc
 bca_bot.db
+
+# Temporary D1 import files
+resources_import.sql
+notifications_import.sql
+import_d1.py
+import_notifications_d1.py

@@ -279,6 +279,41 @@ def notification_exists(url):
 
         return result is not None
 
+def get_all_notifications(
+    limit=20,
+    offset=0,
+    course_duration=None,
+    exam_type=None
+):
+    query = """
+        SELECT *
+        FROM notifications
+        WHERE classification = 'direct_bca'
+    """
+
+    parameters = []
+
+    if course_duration:
+        query += " AND course_duration = ?"
+        parameters.append(course_duration)
+
+    if exam_type:
+        query += " AND exam_type = ?"
+        parameters.append(exam_type)
+
+    query += """
+        ORDER BY discovered_at DESC
+        LIMIT ? OFFSET ?
+    """
+
+    parameters.extend([limit, offset])
+
+    with get_connection() as connection:
+        return connection.execute(
+            query,
+            parameters
+        ).fetchall()
+        
 def get_pending_notifications():
     with get_connection() as connection:
         return connection.execute("""

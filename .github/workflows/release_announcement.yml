@@ -21,6 +21,7 @@ jobs:
           RELEASE_URL: ${{ github.event.release.html_url }}
           RELEASE_NOTES: ${{ github.event.release.body }}
         run: |
+          python -m pip install requests
           python - <<'PY'
           import os
           import requests
