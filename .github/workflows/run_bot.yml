@@ -18,6 +18,13 @@ jobs:
       - name: Checkout bot repository
         uses: actions/checkout@v4
 
+      - name: Checkout private state repository
+        uses: actions/checkout@v4
+        with:
+          repository: habitant5830/Thal-Bot-State
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          path: state-repo
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -29,16 +36,9 @@ jobs:
           pip install -r requirements.txt
 
       - name: Restore database
-        id: restore_database
-        env:
-          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
         run: |
-          git clone \
-            https://x-access-token:${STATE_REPO_TOKEN}@github.com/habitant5830/BCA-Bot-State.git \
-            ../BCA-Bot-State
-
-          if [ -f ../BCA-Bot-State/bca_bot.db ]; then
-            cp ../BCA-Bot-State/bca_bot.db ./bca_bot.db
+          if [ -f state-repo/bca_bot.db ]; then
+            cp state-repo/bca_bot.db ./bca_bot.db
           else
             echo "Database not found in state repository."
             exit 1
@@ -47,32 +47,35 @@ jobs:
       - name: Verify restored database
         id: verify_database
         run: |
-          ls -lh bca_bot.db
-
           python - <<'PY'
           import sqlite3
           from pathlib import Path
 
           path = Path("bca_bot.db")
-          print("Database exists:", path.exists())
-          print("Database size:", path.stat().st_size, "bytes")
 
-          connection = sqlite3.connect(path)
+          if not path.is_file() or path.stat().st_size == 0:
+              raise RuntimeError("Database is missing or empty.")
 
-          tables = connection.execute("""
-              SELECT name FROM sqlite_master
-              WHERE type = 'table'
-          """).fetchall()
+          with sqlite3.connect(path) as db:
+              result = db.execute("PRAGMA integrity_check").fetchone()
 
-          print("\nDatabase tables:")
+              if result != ("ok",):
+                  raise RuntimeError(f"Database integrity failure: {result}")
 
-          for (table,) in tables:
-              count = connection.execute(
-                  f'SELECT COUNT(*) FROM "{table}"'
-              ).fetchone()[0]
-              print(f"{table}: {count} rows")
+              tables = db.execute("""
+                  SELECT name FROM sqlite_master
+                  WHERE type = 'table'
+              """).fetchall()
 
-          connection.close()
+              print("Database integrity: OK")
+              print("Database size:", path.stat().st_size, "bytes")
+              print("Database tables:")
+
+              for (table,) in tables:
+                  count = db.execute(
+                      f'SELECT COUNT(*) FROM "{table}"'
+                  ).fetchone()[0]
+                  print(f"{table}: {count} rows")
           PY
 
       - name: Run notification bot
@@ -88,27 +91,49 @@ jobs:
 
       - name: Save updated database
         if: always() && steps.verify_database.outcome == 'success'
-        env:
-          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
         run: |
-          STATE_DIR="$GITHUB_WORKSPACE/../BCA-Bot-State"
+          set -e
+
           DATABASE="$GITHUB_WORKSPACE/bca_bot.db"
+          STATE_DIR="$GITHUB_WORKSPACE/state-repo"
 
           if [ ! -s "$DATABASE" ]; then
             echo "ERROR: Database is missing or empty."
             exit 1
           fi
 
+          python - <<'PY'
+          import sqlite3
+
+          with sqlite3.connect("bca_bot.db") as db:
+              checkpoint = db.execute(
+                  "PRAGMA wal_checkpoint(TRUNCATE)"
+              ).fetchone()
+
+              if checkpoint and checkpoint[0] != 0:
+                  raise RuntimeError("SQLite checkpoint failed.")
+
+              integrity = db.execute(
+                  "PRAGMA integrity_check"
+              ).fetchone()
+
+              if integrity != ("ok",):
+                  raise RuntimeError(
+                      f"Database integrity failure: {integrity}"
+                  )
+          PY
+
           cp "$DATABASE" "$STATE_DIR/bca_bot.db"
 
           git -C "$STATE_DIR" config user.name "MGU BCA Bot"
-          git -C "$STATE_DIR" config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C "$STATE_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git -C "$STATE_DIR" add bca_bot.db
 
           if git -C "$STATE_DIR" diff --cached --quiet; then
             echo "Database unchanged."
           else
-            git -C "$STATE_DIR" commit -m "Update bot database"
+            git -C "$STATE_DIR" commit -m "Update BCA bot database"
+            git -C "$STATE_DIR" pull --rebase origin main
             git -C "$STATE_DIR" push origin main
           fi
